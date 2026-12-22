@@ -1,287 +1,282 @@
-window.__chromeGoodsDownloadLoaded = true;
-console.log('[content] chrome-goods-download content script loaded');
+(() => {
+  if (window.__chromeGoodsDownloadInjected) return;
+  window.__chromeGoodsDownloadInjected = true;
 
-// Message types
-const MESSAGE_TYPES = {
-  GET_PAGE_DATA: 'getPageData',
-  PAGE_DATA: 'pageData',
-  READY: 'ready'
-};
-
-// Platform detection
-function detectPlatform() {
-  const hostname = window.location.hostname;
-  if (hostname.includes('tmall')) return 'tmall';
-  if (hostname.includes('taobao')) return 'taobao';
-  return null;
-}
-
-function isDetailPage(platform) {
-  const url = window.location.href;
-  const pathname = window.location.pathname;
-
-  if (platform === 'tmall') {
-    return pathname.includes('item.htm') ||
-           window.location.hostname === 'detail.tmall.com';
-  }
-  if (platform === 'taobao') {
-    return url.includes('item.htm?id=') ||
-           url.includes('/i/') ||
-           pathname.includes('detail.htm');
-  }
-  return false;
-}
-
-function sendUnsupportedMessage(reason) {
-  chrome.runtime.sendMessage({
-    type: MESSAGE_TYPES.PAGE_DATA,
-    data: {
-      error: true,
-      errorType: 'unsupportedPage',
-      message: reason,
-      url: window.location.href
-    }
-  });
-}
-
-/**
- * Normalize image URL: add https: prefix if protocol-less
- * @param {string} url
- * @returns {string}
- */
-function normalizeImageUrl(url) {
-  if (!url) return '';
-  if (url.startsWith('//')) {
-    return 'https:' + url;
-  }
-  return url;
-}
-
-/**
- * Check if URL is a valid product image (exclude tracking pixels, icons, placeholders)
- * @param {string} url
- * @returns {boolean}
- */
-function isValidImageUrl(url) {
-  if (!url || typeof url !== 'string') return false;
-  const lowerUrl = url.toLowerCase();
-  // Exclude tracking pixels and icons
-  if (lowerUrl.includes('pixel') || lowerUrl.includes('1.gif') ||
-      lowerUrl.includes('data:image') || lowerUrl.includes('blank.gif') ||
-      lowerUrl.includes('data:image/svg')) {
-    return false;
-  }
-  // Exclude Alibaba placeholder images
-  if (lowerUrl.includes('g.alicdn.com/s.gif') || lowerUrl.includes('amos.aliyun') ||
-      lowerUrl.includes('a.aliyun') || lowerUrl.includes('log.aliyun')) {
-    return false;
-  }
-  // Must be http, https, or protocol-less URL (//)
-  if (!lowerUrl.startsWith('http://') && !lowerUrl.startsWith('https://') && !lowerUrl.startsWith('//')) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Show notification bar on the page
- * @param {string} message
- * @param {string} type - 'info' | 'success' | 'error'
- */
-function showNotification(message, type = 'info') {
-  const existing = document.getElementById('__chrome-goods-download-notify');
-  if (existing) existing.remove();
-
-  const colors = {
-    info: { bg: '#3b82f6', text: '#fff' },
-    success: { bg: '#22c55e', text: '#fff' },
-    error: { bg: '#ef4444', text: '#fff' }
+  const MESSAGE_TYPES = {
+    EXTRACT_PAGE_DATA: 'extractPageData'
   };
-  const color = colors[type] || colors.info;
 
-  const bar = document.createElement('div');
-  bar.id = '__chrome-goods-download-notify';
-  bar.innerHTML = `
-    <style>
-      #__chrome-goods-download-notify {
-        position: fixed;
-        top: 16px;
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 999999;
-        padding: 12px 24px;
-        background: ${color.bg};
-        color: ${color.text};
-        border-radius: 8px;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        font-size: 14px;
-        font-weight: 500;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-        animation: __notifySlideIn 0.2s ease-out;
-      }
-      @keyframes __notifySlideIn {
-        from { opacity: 0; transform: translateX(-50%) translateY(-10px); }
-        to { opacity: 1; transform: translateX(-50%) translateY(0); }
-      }
-    </style>
-    <span>${message}</span>
-  `;
-  document.body.appendChild(bar);
-}
+  const IMAGE_ATTRS = [
+    'data-src',
+    'data-lazyload-src',
+    'data-ks-lazyload',
+    'data-original',
+    'data-original-src',
+    'data-url',
+    'src'
+  ];
 
-function hideNotification() {
-  const bar = document.getElementById('__chrome-goods-download-notify');
-  if (bar) bar.remove();
-}
+  const BLOCKED_URL_PARTS = [
+    'g.alicdn.com/s.gif',
+    'amos.aliyun',
+    'log.aliyun',
+    'blank.gif',
+    'pixel'
+  ];
 
-/**
- * Extract main product images (主图) from page DOM
- * @returns {string[]} Array of normalized image URLs
- */
-function extractMainImages() {
-  const images = [];
+  function detectPlatform() {
+    const hostname = window.location.hostname.toLowerCase();
+    if (hostname.includes('tmall')) return 'tmall';
+    if (hostname.includes('taobao')) return 'taobao';
+    return null;
+  }
 
-  // Main images: img with class containing "thumbnailPic"
-  const mainImgElements = document.querySelectorAll('img[class*="thumbnailPic"]');
-  mainImgElements.forEach(img => {
-    // Use data-src first (if available), then src
-    const url = img.dataset.src || img.src;
-    if (url && isValidImageUrl(url)) {
-      images.push(normalizeImageUrl(url));
+  function isDetailPage(platform) {
+    const pathname = window.location.pathname;
+    const search = window.location.search;
+    const hostname = window.location.hostname.toLowerCase();
+    const hasId = /[?&]id=\d+/.test(search);
+    const isItemPath =
+      pathname.includes('item.htm') ||
+      pathname.includes('detail.htm') ||
+      pathname.startsWith('/i/');
+
+    if (platform === 'tmall') {
+      return isItemPath || (hostname === 'detail.tmall.com' && hasId);
     }
-  });
+    if (platform === 'taobao') {
+      return isItemPath;
+    }
+    return false;
+  }
 
-  return [...new Set(images)];
-}
+  /**
+   * Normalize image URL: add https: for protocol-less URLs and upgrade
+   * Alibaba CDN links to https.
+   */
+  function normalizeImageUrl(url) {
+    if (!url) return '';
+    let out = String(url).trim();
+    if (out.startsWith('//')) out = 'https:' + out;
+    if (out.startsWith('http://') && /alicdn\.com|tbcdn\.cn|taobaocdn\.com/i.test(out)) {
+      out = 'https://' + out.slice(7);
+    }
+    return out;
+  }
 
-/**
- * Extract detail/description images (详情图) from page DOM
- * @returns {string[]} Array of normalized image URLs
- */
-function extractDetailImages() {
-  const images = [];
+  /**
+   * Strip Taobao/Tmall thumbnail size suffixes so we download the original:
+   * xxx.jpg_430x430q90.jpg -> xxx.jpg, xxx.jpg_.webp -> xxx.jpg
+   */
+  function upgradeImageUrl(url) {
+    if (!url) return '';
+    return String(url).replace(/(\.(?:jpe?g|png|webp|gif))_[^/?#]+(?=[?#]|$)/i, '$1');
+  }
 
-  // Detail images: img with class containing "descV8-singleImage-image" AND data-name="singleImage"
-  let detailImgElements = document.querySelectorAll('img[class*="descV8-singleImage-image"][data-name="singleImage"]');
+  function isValidImageUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    const lower = url.trim().toLowerCase();
+    if (!/^(https?:)?\/\//.test(lower)) return false;
+    if (lower.includes('data:image')) return false;
+    if (/\.svg(\?|#|$)/.test(lower)) return false;
+    if (lower.includes('/s.gif') || /\/1\.gif(\?|#|$)/.test(lower)) return false;
+    for (const part of BLOCKED_URL_PARTS) {
+      if (lower.includes(part)) return false;
+    }
+    return true;
+  }
 
-  // If not found in main document, try iframes
-  if (detailImgElements.length === 0) {
+  /**
+   * Pick the best (preferably non-placeholder, original-size) URL from an img.
+   */
+  function pickImageUrl(img) {
+    if (!img || typeof img.getAttribute !== 'function') return '';
+    for (const attr of IMAGE_ATTRS) {
+      const raw = img.getAttribute(attr);
+      if (!raw || !isValidImageUrl(raw)) continue;
+      const url = normalizeImageUrl(upgradeImageUrl(raw.trim()));
+      if (isValidImageUrl(url)) return url;
+    }
+    return '';
+  }
+
+  function getAccessibleDocuments() {
+    const docs = [document];
     const iframes = document.querySelectorAll('iframe');
     for (const iframe of iframes) {
       try {
-        const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-        if (iframeDoc) {
-          const iframeImgs = iframeDoc.querySelectorAll('img[class*="descV8-singleImage-image"][data-name="singleImage"]');
-          if (iframeImgs.length > 0) {
-            detailImgElements = iframeImgs;
-            break;
-          }
-        }
+        const doc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
+        if (doc && doc !== document) docs.push(doc);
       } catch (e) {
         // Cross-origin iframe, cannot access
       }
     }
+    return docs;
   }
 
-  detailImgElements.forEach(img => {
-    // Priority: data-src > src (since src might be placeholder)
-    const url = img.dataset.src || img.src;
-    // Skip if URL is the placeholder
-    if (!url || url.includes('g.alicdn.com/s.gif')) return;
-    if (url && isValidImageUrl(url)) {
-      images.push(normalizeImageUrl(url));
+  /**
+   * Extract main product images (主图) from the page DOM.
+   */
+  function extractMainImages() {
+    const images = [];
+
+    document.querySelectorAll('img[class*="thumbnailPic"]').forEach((img) => {
+      const url = pickImageUrl(img);
+      if (url) images.push(url);
+    });
+
+    // Fallback: inline auctionImages data used by some Taobao page versions
+    if (images.length === 0) {
+      const scripts = document.scripts || [];
+      for (const script of scripts) {
+        const text = script.textContent || '';
+        if (!text.includes('auctionImages')) continue;
+        const match = text.match(/["']?auctionImages["']?\s*[:=]\s*(\[[^\]]*\])/);
+        if (!match) continue;
+        try {
+          const list = JSON.parse(match[1]);
+          if (Array.isArray(list)) {
+            list.forEach((raw) => {
+              if (isValidImageUrl(String(raw))) {
+                images.push(normalizeImageUrl(upgradeImageUrl(String(raw))));
+              }
+            });
+          }
+        } catch (e) {
+          // Ignore malformed inline data
+        }
+        if (images.length > 0) break;
+      }
     }
-  });
 
-  return [...new Set(images)];
-}
+    // Fallback: og:image meta tag
+    if (images.length === 0) {
+      const og = document.querySelector('meta[property="og:image"]');
+      if (og && og.content && isValidImageUrl(og.content)) {
+        images.push(normalizeImageUrl(upgradeImageUrl(og.content)));
+      }
+    }
 
-/**
- * Extract product title from page
- * @returns {string}
- */
-function extractProductTitle() {
-  // Try the mainTitle span first
-  const titleSpan = document.querySelector('span.mainTitle--R75fTcZL');
-  if (titleSpan) {
-    return titleSpan.textContent.trim() || titleSpan.getAttribute('title') || '';
+    return [...new Set(images)];
   }
-  // Fallback to page title
-  return document.title || '';
-}
 
-/**
- * Extract page data (main and detail images)
- * @returns {Promise<{platform: string, mainImages: string[], detailImages: string[], pageTitle: string, url: string, error: boolean}>}
- */
-async function extractPageData() {
-  showNotification('正在识别图片...', 'info');
+  /**
+   * Extract detail/description images (详情图) from the main document and
+   * all accessible iframes.
+   */
+  function extractDetailImages() {
+    const images = [];
+    const selector = 'img[class*="descV8-singleImage-image"], img[data-name="singleImage"]';
+    const docs = getAccessibleDocuments();
 
-  const platform = detectPlatform();
+    for (const doc of docs) {
+      let nodes;
+      try {
+        nodes = doc.querySelectorAll(selector);
+      } catch (e) {
+        continue;
+      }
+      nodes.forEach((img) => {
+        const url = pickImageUrl(img);
+        if (url) images.push(url);
+      });
+    }
 
-  // Small delay to let images render
-  await new Promise(resolve => setTimeout(resolve, 300));
+    return [...new Set(images)];
+  }
 
-  const mainImages = extractMainImages();
-  const detailImages = extractDetailImages();
-  const productTitle = extractProductTitle();
+  function cleanTitle(raw) {
+    let title = String(raw || '').replace(/\s+/g, ' ').trim();
+    const suffix = /\s*[-_|–—]\s*(?:淘宝网|天猫(?:Tmall(?:\.com)?)?|Tmall(?:\.com)?|Taobao(?:\.com)?|淘！我喜欢)\s*$/i;
+    for (let i = 0; i < 3 && suffix.test(title); i++) {
+      title = title.replace(suffix, '').trim();
+    }
+    return title;
+  }
 
-  showNotification(`识别完成：主图 ${mainImages.length} 张，详情图 ${detailImages.length} 张`, 'success');
-  setTimeout(hideNotification, 2000);
+  function extractProductTitle() {
+    const selectors = [
+      '[class*="mainTitle"]',
+      '[class*="ItemTitle"]'
+    ];
+    for (const selector of selectors) {
+      const el = document.querySelector(selector);
+      if (!el) continue;
+      const title = cleanTitle(el.textContent || el.getAttribute('title') || '');
+      if (title) return title;
+    }
 
-  return {
-    platform,
-    mainImages,
-    detailImages,
-    productTitle,
-    pageTitle: document.title,
-    url: window.location.href,
-    error: false
-  };
-}
-function sendPageDataToBackground() {
-  extractPageData().then((pageData) => {
-    chrome.runtime.sendMessage(
-      { type: MESSAGE_TYPES.PAGE_DATA, data: pageData },
-      () => {}
-    );
-  });
-}
+    const ogTitle = document.querySelector('meta[property="og:title"]');
+    if (ogTitle && ogTitle.content) {
+      const title = cleanTitle(ogTitle.content);
+      if (title) return title;
+    }
 
-// Listen for messages from background or side panel
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  console.log('[chrome-goods-download] Content script received message:', message);
+    const h1 = document.querySelector('h1');
+    if (h1) {
+      const title = cleanTitle(h1.textContent || '');
+      if (title) return title;
+    }
 
-  if (message.type === MESSAGE_TYPES.GET_PAGE_DATA) {
+    return cleanTitle(document.title);
+  }
+
+  function waitForDomReady() {
+    if (document.readyState !== 'loading') return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, 4000);
+      document.addEventListener('DOMContentLoaded', () => {
+        clearTimeout(timer);
+        resolve();
+      }, { once: true });
+    });
+  }
+
+  async function extractPageData() {
+    await waitForDomReady();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    return {
+      platform: detectPlatform(),
+      mainImages: extractMainImages(),
+      detailImages: extractDetailImages(),
+      productTitle: extractProductTitle(),
+      pageTitle: cleanTitle(document.title),
+      url: window.location.href,
+      error: false
+    };
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || message.type !== MESSAGE_TYPES.EXTRACT_PAGE_DATA) return false;
+
     const platform = detectPlatform();
-
     if (!platform) {
-      sendUnsupportedMessage('This page is not a Taobao or Tmall page.');
-      sendResponse({ status: 'error', reason: 'unsupportedPlatform' });
-      return true;
+      sendResponse({
+        status: 'error',
+        reason: 'unsupportedPlatform',
+        message: '请打开淘宝或天猫的商品详情页'
+      });
+      return false;
     }
 
     if (!isDetailPage(platform)) {
-      sendUnsupportedMessage('This page does not appear to be a product detail page.');
-      sendResponse({ status: 'error', reason: 'notDetailPage' });
-      return true;
+      sendResponse({
+        status: 'error',
+        reason: 'notDetailPage',
+        message: '当前页面不是商品详情页，请进入具体商品后再试'
+      });
+      return false;
     }
 
-    // Page is valid — extract images
-    setTimeout(async () => {
-      const pageData = await extractPageData();
-      console.log('[chrome-goods-download] Extracted pageData:', pageData.mainImages.length, 'main images,', pageData.detailImages.length, 'detail images');
-      chrome.runtime.sendMessage(
-        { type: MESSAGE_TYPES.PAGE_DATA, data: pageData },
-        () => {}
-      );
-    }, 200);
+    extractPageData()
+      .then((data) => sendResponse({ status: 'ok', data }))
+      .catch((err) => sendResponse({
+        status: 'error',
+        reason: 'extractFailed',
+        message: '识别图片失败：' + (err && err.message ? err.message : '未知错误')
+      }));
 
-    sendResponse({ status: 'extracting' });
-  } else {
-    sendResponse({ status: 'ready' });
-  }
-
-  return true;
-});
-
+    return true;
+  });
+})();

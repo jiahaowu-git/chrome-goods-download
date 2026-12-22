@@ -100,7 +100,7 @@
 | **JSZip** | 客户端 ZIP 打包 | 3.x |
 | **FileSaver.js** | 文件下载保存 | 2.x |
 | **Canvas API** | 图片格式转换 | - |
-| **Iconify** | 图标库 | - |
+| **Iconify** | 图标库（侧边栏仅用离线子集，不依赖外网） | - |
 
 ### 核心技术方案
 
@@ -113,16 +113,19 @@
 
 ```
 chrome-goods-download/
-├── icons/                      # 扩展图标
-│   ├── logo.png               # 主图标
+├── icons/                      # 扩展图标（橙白「橙盒白箭」）
+│   ├── logo.png               # 512px 源图 / README 展示
 │   ├── icon16.png             # 16px 图标
-│   ├── icon32.png            # 32px 图标
-│   ├── icon48.png            # 48px 图标
-│   └── icon128.png           # 128px 图标
+│   ├── icon32.png             # 32px 图标
+│   ├── icon48.png             # 48px 图标
+│   └── icon128.png            # 128px 图标（商店用）
 ├── vendor/                    # 第三方库
 │   ├── file-saver.min.js      # 文件保存库
-│   ├── iconify.min.js        # 图标库
-│   └── jszip.min.js          # ZIP 处理库
+│   ├── iconify.min.js         # 图标框架
+│   ├── iconify-offline.js     # 侧边栏用到的离线图标数据
+│   └── jszip.min.js           # ZIP 处理库
+├── design/                     # Logo 设计稿导出预览（非扩展运行所需）
+├── LICENSE                     # MIT 许可证
 ├── .planning/                  # 项目规划文档
 │   ├── PROJECT.md             # 项目概述
 │   ├── REQUIREMENTS.md        # 需求规格说明
@@ -198,30 +201,41 @@ chrome-goods-download/
 ```
 主图提取：
 - 查找 class 包含 "thumbnailPic" 的 img 标签
-- 优先使用 data-src 属性，其次使用 src 属性
-- 去重处理，避免重复图片
+- 按 data-src / data-lazyload-src / data-ks-lazyload / data-original / data-url / src 顺序选取可用地址
+- 剥离 `_430x430q90.jpg`、`_.webp` 等缩略图后缀还原原图，阿里 CDN 链接统一升级为 https
+- 兜底读取页面内联 `auctionImages` 数据与 `og:image`，并做去重
 
 详情图提取：
-- 查找 class 包含 "descV8-singleImage-image" 且 data-name="singleImage" 的 img 标签
-- 同时搜索主文档和可能存在的 iframe
-- 过滤掉阿里巴巴的占位图片和追踪像素
+- 查找 class 包含 "descV8-singleImage-image" 或 data-name="singleImage" 的 img 标签
+- 合并主文档与所有可访问 iframe 中的详情图并去重
+- 过滤阿里巴巴占位图片、追踪像素与 SVG 图标
+
+标题提取：
+- 依次尝试 mainTitle / ItemTitle / og:title / h1，最后回退到清洗后的 document.title（自动去掉「淘宝网」「天猫Tmall.com」等后缀）
 ```
 
 ### 图片下载流程
 
 ```
-1. 用户点击"一键下载"按钮
-2. 收集所有选中的图片 URL
-3. 依次处理每张图片：
-   a. 使用 fetch API 下载图片（处理跨域）
-   b. 将图片绘制到 Canvas 画布
-   c. 使用 canvas.toBlob() 导出为 JPG 格式
-4. 将所有 JPG Blob 添加到 JSZip 实例
-5. 生成 ZIP 文件并命名为商品标题
+1. 用户点击「一键下载」按钮，按钮显示处理进度（如 处理中 3/12），下载期间锁定刷新按钮
+2. 以 4 张为一批并发处理选中图片；单张失败只跳过该张并继续（单张 fetch 超时 25s）
+3. 每张图片依次：fetch 拉取 → 在白色底画布上绘制（透明 PNG 转 JPG 不会变黑）→ canvas.toBlob('image/jpeg', 0.92)
+4. 成功图片按「主图/」「详情图/」文件夹分别从 001.jpg 起连续编号写入 JSZip
+5. 生成 ZIP 并命名为清洗后的商品标题；有失败图片时通过底部 Toast 提示成功/失败数量
 6. 使用 FileSaver.js 触发浏览器下载
 ```
 
 ## 📋 版本历史
+
+### v1.1.0 (2026-12-22)
+
+- 🎨 全新橙白 Logo（方向 A「橙盒白箭」），按 16/32/48/128/512 px 导出并接入 manifest 与侧边栏标题
+- 🧭 消息链路改为请求/响应式，自动注入缺失的 content script，区分不支持平台 / 非详情页 / 未连接等状态并显示加载与错误提示
+- 🔄 标签页刷新或跳转后自动重新提取图片；侧边栏在切换标签页时自动跟随当前标签页并刷新
+- 🖼️ 主图/详情图提取更稳健：多属性懒加载、还原原图地址、合并 iframe、标题清洗
+- 📥 下载链路：逐张容错、超时、白底转 JPG、分文件夹独立编号、进度与 Toast 提示、防止重复下载
+- 📦 图标改为本地离线数据，修复缺失的折叠箭头图标
+- ♿ 复选框与折叠栏支持键盘操作，修复蓝色 hover 与空状态跨列显示
 
 ### v1.0.0 (2026-05-18)
 
@@ -239,7 +253,7 @@ chrome-goods-download/
 - **仅支持淘宝/天猫** - 暂不支持其他电商平台
 - **仅支持商品详情页** - 首页、搜索页等其他页面会提示不支持
 - **纯客户端处理** - 所有操作在浏览器本地完成，无需服务器
-- **跨域限制** - 图片需要能够被 fetch 获取，部分防盗链图片可能下载失败
+- **跨域限制** - 需要在 manifest 的 host_permissions 中声明图片 CDN（已包含 *.alicdn.com / *.tbcdn.cn / *.taobaocdn.com），极少数防盗链图片可能下载失败，会被跳过并在 Toast 中提示
 
 ## 🤝 贡献指南
 

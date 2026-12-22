@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>下载商品详情图片</title>
   <script src="vendor/iconify.min.js"></script>
+  <script src="vendor/iconify-offline.js"></script>
   <script src="vendor/jszip.min.js"></script>
   <script src="vendor/file-saver.min.js"></script>
   <style>
@@ -12,6 +13,9 @@
       margin: 0;
       padding: 0;
       box-sizing: border-box;
+    }
+    [hidden] {
+      display: none !important;
     }
     body {
       background-color: #1a1a1a;
@@ -40,14 +44,73 @@
       top: 0;
       z-index: 10;
     }
+    .panel-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .panel-logo {
+      width: 26px;
+      height: 26px;
+      display: block;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
     .panel-header h1 {
       font-size: 16px;
       font-weight: 600;
       color: #f5f5f5;
+      white-space: nowrap;
     }
     .image-count {
       font-size: 12px;
       color: #a0a0a0;
+      white-space: nowrap;
+      margin-left: 8px;
+    }
+
+    /* Status Bar */
+    .status-bar {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 12px 16px 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.5;
+      background: #2a2a2a;
+      color: #d6d6d6;
+      border: 1px solid #3a3a3a;
+    }
+    .status-bar.error {
+      background: #2e1b12;
+      border-color: #5a2e14;
+      color: #ffd2b3;
+    }
+    .status-bar .iconify {
+      font-size: 18px;
+      flex-shrink: 0;
+      color: #ffb066;
+      margin-top: 1px;
+    }
+    .status-bar .status-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .status-bar .status-sub {
+      font-size: 12px;
+      color: #b59e8c;
+    }
+    .spin {
+      display: inline-block;
+      animation: __spin 0.9s linear infinite;
+    }
+    @keyframes __spin {
+      to { transform: rotate(360deg); }
     }
 
     /* Section Headers */
@@ -109,6 +172,7 @@
       position: relative;
       background: #2a2a2a;
       cursor: pointer;
+      transition: border-color 150ms ease-out, transform 150ms ease-out;
     }
     .image-item:hover {
       border-color: #f76001;
@@ -131,6 +195,7 @@
       right: 8px;
       width: 20px;
       height: 20px;
+      padding: 0;
       border-radius: 4px;
       border: 2px solid #f76001;
       background: transparent;
@@ -139,6 +204,8 @@
       justify-content: center;
       cursor: pointer;
       z-index: 2;
+      appearance: none;
+      -webkit-appearance: none;
     }
     .checkbox:hover {
       border-color: #d45000;
@@ -148,7 +215,7 @@
       border-color: #f76001;
     }
     .checkbox.checked:hover {
-      background: #2563eb;
+      background: #d45000;
     }
     .checkbox .iconify-check {
       display: none;
@@ -196,6 +263,10 @@
     .refresh-btn:active {
       background: #333;
     }
+    .refresh-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
     .refresh-btn .iconify {
       font-size: 18px;
     }
@@ -226,8 +297,59 @@
       opacity: 0.5;
       cursor: not-allowed;
     }
+    .download-btn.is-busy {
+      cursor: progress;
+    }
     .download-btn .iconify {
       font-size: 20px;
+    }
+
+    /* Focus styles */
+    .checkbox:focus-visible,
+    .section-header:focus-visible,
+    .refresh-btn:focus-visible,
+    .download-btn:focus-visible,
+    .modal-close:focus-visible,
+    .image-item:focus-visible {
+      outline: 2px solid #ffb066;
+      outline-offset: 2px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 144px;
+      transform: translateX(-50%) translateY(8px);
+      max-width: calc(100% - 32px);
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: #2c2c2c;
+      border: 1px solid #444;
+      color: #f5f5f5;
+      font-size: 13px;
+      line-height: 1.45;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms ease-out, transform 150ms ease-out;
+      z-index: 1000;
+    }
+    .toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+    .toast.success {
+      border-color: #3d6b3d;
+      background: #1f2a1f;
+    }
+    .toast.warn {
+      border-color: #7a5a1e;
+      background: #2b2415;
+    }
+    .toast.error {
+      border-color: #7a3030;
+      background: #2c1818;
     }
 
     /* Modal */
@@ -237,7 +359,7 @@
       left: 0;
       width: 100vw;
       height: 100vh;
-      background: rgba(0,0,0,0.85);
+      background: rgba(0, 0, 0, 0.85);
       z-index: 9999;
       display: none;
       align-items: center;
@@ -269,7 +391,7 @@
     }
     .modal-content img {
       max-width: 100%;
-      max-height: 100%;
+      max-height: 90vh;
       object-fit: contain;
       border-radius: 8px;
     }
@@ -280,7 +402,7 @@
       width: 40px;
       height: 40px;
       border-radius: 50%;
-      background: rgba(0,0,0,0.6);
+      background: rgba(0, 0, 0, 0.6);
       border: none;
       cursor: pointer;
       display: flex;
@@ -290,14 +412,14 @@
       transition: background 150ms ease-out;
     }
     .modal-close:hover {
-      background: rgba(0,0,0,0.8);
+      background: rgba(0, 0, 0, 0.8);
     }
     .modal-close .iconify {
       color: white;
       font-size: 24px;
     }
 
-    /* Status Messages */
+    /* Status & Empty states */
     .status {
       text-align: center;
       padding: 40px 20px;
@@ -305,24 +427,42 @@
       font-size: 14px;
     }
     .empty-state {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
       text-align: center;
-      padding: 24px 16px;
+      padding: 32px 16px;
       color: #a0a0a0;
-      font-size: 14px;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .empty-state .iconify {
+      font-size: 28px;
+      color: #6b6b6b;
+    }
+    .empty-state.error .iconify {
+      color: #f76001;
     }
   </style>
 </head>
 <body>
   <div id="app">
     <header class="panel-header">
-      <h1>下载商品详情图片</h1>
+      <div class="panel-brand">
+        <img class="panel-logo" src="icons/icon48.png" alt="" width="26" height="26">
+        <h1>下载商品详情图片</h1>
+      </div>
       <span class="image-count">已选 <span id="selected-count">0</span> / <span id="total-count">0</span> 张</span>
     </header>
 
+    <div class="status-bar" id="status-bar" role="status" aria-live="polite" hidden></div>
+
     <!-- Main Images Section -->
     <section id="main-images-section">
-      <div class="section-header" data-section="main" aria-expanded="true">
-        <span class="iconify chevron" data-icon="material-symbols:chevron-down"></span>
+      <div class="section-header" data-section="main" role="button" tabindex="0" aria-expanded="true" aria-controls="main-content">
+        <span class="iconify chevron" data-icon="material-symbols:keyboard-arrow-down"></span>
         <span>主图</span>
         <span class="count-badge" id="main-count-badge">已选 0 / 0 张</span>
       </div>
@@ -333,8 +473,8 @@
 
     <!-- Detail Images Section -->
     <section id="detail-images-section">
-      <div class="section-header" data-section="detail" aria-expanded="true">
-        <span class="iconify chevron" data-icon="material-symbols:chevron-down"></span>
+      <div class="section-header" data-section="detail" role="button" tabindex="0" aria-expanded="true" aria-controls="detail-content">
+        <span class="iconify chevron" data-icon="material-symbols:keyboard-arrow-down"></span>
         <span>详情图</span>
         <span class="count-badge" id="detail-count-badge">已选 0 / 0 张</span>
       </div>
@@ -345,23 +485,25 @@
   </div>
 
   <footer class="panel-footer">
-    <button class="refresh-btn" id="refresh-btn">
+    <button class="refresh-btn" id="refresh-btn" type="button">
       <span class="iconify" data-icon="material-symbols:refresh"></span>
-      刷新图片
+      <span class="btn-label">刷新图片</span>
     </button>
-    <button class="download-btn" id="download-btn" disabled>
+    <button class="download-btn" id="download-btn" type="button" disabled>
       <span class="iconify" data-icon="material-symbols:download"></span>
-      一键下载
+      <span class="btn-label">一键下载</span>
     </button>
   </footer>
 
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
   <!-- Modal -->
-  <div id="modal" role="dialog" aria-modal="true">
+  <div id="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-label="图片预览">
     <div class="modal-backdrop" id="modal-backdrop"></div>
     <div class="modal-content">
-      <img id="modal-image" src="" alt="Full size preview">
+      <img id="modal-image" src="" alt="图片预览">
     </div>
-    <button class="modal-close" id="modal-close" aria-label="Close">
+    <button class="modal-close" id="modal-close" type="button" aria-label="关闭预览">
       <span class="iconify" data-icon="material-symbols:close"></span>
     </button>
   </div>
